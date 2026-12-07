@@ -7,7 +7,8 @@ matlab_checks := "parse lint compat complexity deps tests types naming"
 # Non-MATLAB checks: tools/checks/<name>.ps1, printing the same issue line format.
 external_checks := "style"
 
-verifier := "'" + justfile_directory() + "/tools/verify.ps1' -MatlabChecks '" + matlab_checks + "' -ExternalChecks '" + external_checks + "'"
+# `&` is required: pwsh -Command treats a quoted path as a string, not an invocation.
+verifier := "& '" + justfile_directory() + "/tools/verify.ps1' -MatlabChecks '" + matlab_checks + "' -ExternalChecks '" + external_checks + "'"
 
 # No target: git working tree, or this branch vs its base when the tree is clean.
 # Explicit paths: only those paths. Never the whole tree. See CONTRACT.md.
