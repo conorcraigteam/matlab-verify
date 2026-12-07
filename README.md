@@ -47,3 +47,9 @@ Exit status of `just verify` and `just selftest`:
 Exit 0 only when every check actually ran and none failed. On a machine with MATLAB, an empty file set still prints `skipped (no files)` for style and the MATLAB checks run; that run is `PASS` when they report nothing.
 
 MATLAB-only checks are verified on a MATLAB machine, not on this VM.
+
+## Planned work
+
+Work is tracked in GitHub issues.
+
+- [#5](https://github.com/conorcraigteam/matlab-verify/issues/5) — CI: run the free (non-MATLAB) verify subset on every PR.
