@@ -1,0 +1,49 @@
+name: needs-conor
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - reopened
+      - labeled
+      - unlabeled
+      - synchronize
+      - ready_for_review
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  assign:
+    name: Sync assignee
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assign or unassign conorcraig from risk labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const login = "conorcraig";
+            const pr = context.payload.pull_request;
+            const names = (pr.labels || []).map((label) => label.name);
+            const needsConor =
+              names.includes("risk:high") || names.includes("needs-conor");
+            const assigned = (pr.assignees || []).some(
+              (assignee) => assignee.login === login
+            );
+
+            if (needsConor && !assigned) {
+              await github.rest.issues.addAssignees({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                assignees: [login],
+              });
+            } else if (!needsConor && assigned) {
+              await github.rest.issues.removeAssignees({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                assignees: [login],
+              });
+            }
