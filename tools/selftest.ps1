@@ -59,6 +59,14 @@ try {
 }
 finally { Remove-Item $baseline -ErrorAction SilentlyContinue }
 
+Write-Output '== just verify expands to valid PowerShell'
+$dry = (& just --dry-run verify 2>&1 | Out-String).Trim()
+$tokens = $null
+$parseErrors = $null
+$null = [Management.Automation.Language.Parser]::ParseInput($dry, [ref]$tokens, [ref]$parseErrors)
+Assert ($parseErrors.Count -eq 0) 'just verify dry-run parses as PowerShell'
+Assert ($dry.StartsWith('& ')) 'just verify invokes the script with &'
+
 Write-Output '== matlab/ and sample/ pass'
 $clean = Invoke-Verify @('-Target', 'matlab sample', '-Quiet')
 $clean.Out | Select-Object -Last 1
