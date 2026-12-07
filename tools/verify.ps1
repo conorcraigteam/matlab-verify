@@ -178,7 +178,9 @@ foreach ($name in $externalNames) {
         if ($reason.Length -gt 160) { $reason = $reason.Substring(0, 160) }
         $l = "tools/checks/${name}.ps1:0:0: error: [$name/crashed] $reason"
         $issues.Add($l)
-        Out-Line $l -Always
+        # Same as other issue lines: quiet mode prints $issues once via summarize.ps1.
+        # -Always here would show the crash twice. The not-run line stays visible.
+        Out-Line $l
         Out-Line ('-- {0,-11} not-run ({1})' -f $name, $reason) -Always
         $notRun.Add($name)
         continue

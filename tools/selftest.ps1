@@ -44,6 +44,13 @@ Assert ([bool]($badStyle.Out -match '(?m)^--\s+style\s+ran\b')) 'style ran and r
 Assert ([bool]($badStyle.Out -match '\[style/whitespace_assignment\]')) 'style error is reported'
 Assert ([bool]($badStyle.Out -match '(?m)^--\s+parse\s+not-run \(needs MATLAB\)\s*$')) 'parse is still not-run when style fails'
 
+Write-Output '== no MATLAB: quiet mode prints a crashed external check once'
+$crashed = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-ExternalChecks', 'nosuch', '-Target', 'sample/src/movingAverage.m', '-Quiet')
+$crashHits = @($crashed.Out | Where-Object { $_ -match '\[nosuch/crashed\]' })
+Assert ($crashHits.Count -eq 1) 'quiet mode prints a crashed external check once'
+Assert ([bool]($crashed.Out -match '(?m)^--\s+nosuch\s+not-run\b')) 'crashed external check still prints not-run'
+Assert ($crashed.Exit -eq 1) 'crashed external check fails the run'
+
 if ($matlabHere) {
     Write-Output '== sample_bad: each check catches its case'
     $bad = Invoke-Verify @('-Target', 'sample_bad', '-Quiet')
