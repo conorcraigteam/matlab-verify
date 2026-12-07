@@ -2,6 +2,10 @@
 # non-MATLAB checks (tools/checks/<name>.ps1), baselines, logs, exit code.
 #   -Quiet   agent mode: only issue lines (through summarize.ps1), then summary
 #   -Update  ratchet baselines down (never adds entries)
+# Exit 0 (PASS) only when every check ran and none failed.
+# Exit 2 (partial) when any check did not run and none failed.
+# Exit 1 (FAIL) when a check errors or reports an issue. A not-run check
+# does not hide that failure.
 param(
     [string]$MatlabChecks = 'parse lint compat complexity deps tests types naming',
     [string]$ExternalChecks = 'style',
@@ -74,6 +78,18 @@ function Get-GitMatlabFiles([string]$Root, [string[]]$DiffArgs) {
     return $found
 }
 
+function Get-StyleBlocker {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { return 'python not on PATH' }
+    $probe = @(& python -c "import miss_hit_core" 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -eq 0) { return $null }
+    $text = (($probe | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' ').Trim()
+    if ($text -match 'No module named \S+') { return "MISS_HIT not installed ($($Matches[0]))" }
+    if (-not $text) { return 'MISS_HIT not installed' }
+    if ($text.Length -gt 160) { $text = $text.Substring(0, 160) }
+    return "MISS_HIT: $text"
+}
+
 $toolRoot = Split-Path $PSScriptRoot -Parent
 $startDir = (Get-Location).Path
 $root = Find-ConfigRoot $startDir
@@ -116,43 +132,95 @@ function Out-Line([string]$Line, [switch]$Always) {
 }
 
 $issues = [System.Collections.Generic.List[string]]::new()
+$notRun = [System.Collections.Generic.List[string]]::new()
 $shown = if ($files.Count) { $files -join ' ' } else { '(none)' }
 Out-Line "verify: file set: $fileKind" -Always
 Out-Line "verify: files: $shown" -Always
 Out-Line "verify: report $(Resolve-Path -Relative $reportDir)"
 
-foreach ($name in $externalNames) {
-    if (-not $files.Count) {
-        Out-Line ('-- {0,-11} skipped (no files)' -f $name)
-        continue
-    }
-    $t = [Diagnostics.Stopwatch]::StartNew()
-    $found = @(& (Join-Path $PSScriptRoot "checks/$name.ps1") @files)
-    $lines = @(Invoke-Baseline -Check $name -Issues $found -Root $root -Update:$Update)
-    foreach ($l in $lines) { if ($l -match $IssuePattern) { $issues.Add($l) }; Out-Line $l }
-    Out-Line ('-- {0,-11} {1,3} issue(s), {2,5:N1}s' -f $name, @($lines | Where-Object { $_ -match $IssuePattern }).Count, $t.Elapsed.TotalSeconds)
+# An explicit -Matlab that is not on disk is unavailable, even if some other
+# matlab is on PATH (selftest passes a missing path). Otherwise use the
+# configured executable when it exists, else `matlab` on PATH.
+$matlabExplicit = $PSBoundParameters.ContainsKey('Matlab')
+$matlabCmd = $null
+if ($Matlab -and (Test-Path -LiteralPath $Matlab)) {
+    $matlabCmd = $Matlab
+} elseif (-not $matlabExplicit) {
+    $onPath = Get-Command matlab -ErrorAction SilentlyContinue
+    if ($onPath) { $matlabCmd = $onPath.Source }
 }
 
-$quote = { param($items) '{' + (($items | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ',') + '}' }
-$mode = if ($Update) { 'update' } else { 'check' }
-$verbose = if ($Quiet) { 'false' } else { 'true' }
-$fileExpr = if ($files.Count) { & $quote $files } else { 'strings(0,1)' }
-$matlabDir = ((Join-Path $toolRoot 'matlab') -replace '\\', '/')
-$call = "addpath('$($matlabDir -replace "'", "''")'); verify.run($(& $quote $matlabNames), " +
-        "$fileExpr, 'Mode', '$mode', 'Verbose', $verbose);"
-$matlabOut = & $Matlab -batch $call 2>&1 | ForEach-Object { "$_" }
-$matlabExit = $LASTEXITCODE
-$sawSummary = $false
-foreach ($l in $matlabOut) {
-    if ($l -match $IssuePattern) { $issues.Add($l); Out-Line $l; continue }
-    if ($l -match '^verify\(matlab\):') { $sawSummary = $true; Out-Line $l; continue }
-    if ($l -match '^(warning: check|baseline )') { Out-Line $l -Always; continue }
-    if ($l -match '^\s*$|Trial License|^ERROR: MATLAB error Exit Status') { continue }
-    Out-Line $l -Always
+foreach ($name in $externalNames) {
+    if (-not $files.Count) {
+        # Nothing to check. With MATLAB this stays the historical skip so a
+        # clean tree can still PASS. Without MATLAB every line says not-run.
+        if ($matlabCmd) {
+            Out-Line ('-- {0,-11} skipped (no files)' -f $name)
+        } else {
+            Out-Line ('-- {0,-11} not-run (no files)' -f $name) -Always
+            $notRun.Add($name)
+        }
+        continue
+    }
+    if ($name -eq 'style') {
+        $blocker = Get-StyleBlocker
+        if ($blocker) {
+            Out-Line ('-- {0,-11} not-run ({1})' -f $name, $blocker) -Always
+            $notRun.Add($name)
+            continue
+        }
+    }
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $found = @(& (Join-Path $PSScriptRoot "checks/$name.ps1") @files)
+    } catch {
+        $reason = ($_.Exception.Message -replace '\s+', ' ').Trim()
+        if ($reason.Length -gt 160) { $reason = $reason.Substring(0, 160) }
+        $l = "tools/checks/${name}.ps1:0:0: error: [$name/crashed] $reason"
+        $issues.Add($l)
+        # Same as other issue lines: quiet mode prints $issues once via summarize.ps1.
+        # -Always here would show the crash twice. The not-run line stays visible.
+        Out-Line $l
+        Out-Line ('-- {0,-11} not-run ({1})' -f $name, $reason) -Always
+        $notRun.Add($name)
+        continue
+    }
+    $lines = @(Invoke-Baseline -Check $name -Issues $found -Root $root -Update:$Update)
+    foreach ($l in $lines) { if ($l -match $IssuePattern) { $issues.Add($l) }; Out-Line $l }
+    Out-Line ('-- {0,-11} ran, {1,3} issue(s), {2,5:N1}s' -f $name, @($lines | Where-Object { $_ -match $IssuePattern }).Count, $t.Elapsed.TotalSeconds)
 }
-if (-not $sawSummary) {
-    $l = "matlab:0:0: error: [run/matlab] MATLAB exited with code $matlabExit before printing a summary. See $log."
-    $issues.Add($l); Out-Line $l
+
+if (-not $matlabCmd) {
+    foreach ($name in $matlabNames) {
+        Out-Line ('-- {0,-11} not-run (needs MATLAB)' -f $name) -Always
+        $notRun.Add($name)
+    }
+} else {
+    $quote = { param($items) '{' + (($items | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ',') + '}' }
+    $mode = if ($Update) { 'update' } else { 'check' }
+    $verbose = if ($Quiet) { 'false' } else { 'true' }
+    $fileExpr = if ($files.Count) { & $quote $files } else { 'strings(0,1)' }
+    $matlabDir = ((Join-Path $toolRoot 'matlab') -replace '\\', '/')
+    $call = "addpath('$($matlabDir -replace "'", "''")'); verify.run($(& $quote $matlabNames), " +
+            "$fileExpr, 'Mode', '$mode', 'Verbose', $verbose);"
+    $matlabOut = & $matlabCmd -batch $call 2>&1 | ForEach-Object { "$_" }
+    $matlabExit = $LASTEXITCODE
+    $sawSummary = $false
+    foreach ($l in $matlabOut) {
+        if ($l -match $IssuePattern) { $issues.Add($l); Out-Line $l; continue }
+        if ($l -match '^verify\(matlab\):') { $sawSummary = $true; Out-Line $l; continue }
+        if ($l -match '^(warning: check|baseline )') { Out-Line $l -Always; continue }
+        if ($l -match '^\s*$|Trial License|^ERROR: MATLAB error Exit Status') { continue }
+        Out-Line $l -Always
+    }
+    if (-not $sawSummary) {
+        $l = "matlab:0:0: error: [run/matlab] MATLAB exited with code $matlabExit before printing a summary. See $log."
+        $issues.Add($l); Out-Line $l
+        foreach ($name in $matlabNames) {
+            Out-Line ('-- {0,-11} not-run (MATLAB exited {1} before a summary)' -f $name, $matlabExit) -Always
+            $notRun.Add($name)
+        }
+    }
 }
 
 $issues | Set-Content (Join-Path $reportDir 'issues.txt')
@@ -161,10 +229,15 @@ if ($Quiet -and $issues.Count) {
 }
 $byCheck = ($issues | ForEach-Object { if ($_ -match $IssuePattern) { $Matches.check } } |
     Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' '
-$status = if ($issues.Count) { 'FAIL' } else { 'PASS' }
-Out-Line ("verify: $status, $($issues.Count) issue(s)" + $(if ($byCheck) { " ($byCheck)" }) +
-    (", {0:N1}s, log {1}" -f $clock.Elapsed.TotalSeconds, (Resolve-Path -Relative $log))) -Always
+if ($issues.Count) { $status = 'FAIL'; $exitCode = 1 }
+elseif ($notRun.Count) { $status = 'partial'; $exitCode = 2 }
+else { $status = 'PASS'; $exitCode = 0 }
+$summary = "verify: $status, $($issues.Count) issue(s)"
+if ($byCheck) { $summary += " ($byCheck)" }
+if ($notRun.Count) { $summary += ", $($notRun.Count) not-run" }
+$summary += ", {0:N1}s, log {1}" -f $clock.Elapsed.TotalSeconds, (Resolve-Path -Relative $log)
+Out-Line $summary -Always
 
 Get-ChildItem (Join-Path $root 'reports') -Directory | Sort-Object Name -Descending |
     Select-Object -Skip $KeepReports | Remove-Item -Recurse -Force
-exit $(if ($issues.Count) { 1 } else { 0 })
+exit $exitCode
