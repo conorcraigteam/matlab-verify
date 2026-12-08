@@ -20,12 +20,15 @@ the runner or by checked code must exist in R2024a. No paid add-ons.
 
 ## What `just verify` checks
 
-No path argument: the `.m` files git shows as edited in the working tree
-(staged and unstaged: added, copied, modified, renamed; deleted and untracked
-files are not checked). If that set is empty, the `.m` files changed on this
-branch versus its base (`git merge-base` with `origin/HEAD`, else
-`origin/main`, `origin/master`, `main`, or `master`). The run prints which
-set it used. It never defaults to the whole tree.
+No path argument: when `git diff --quiet HEAD` reports a dirty working tree,
+the `.m` files git shows as edited (staged and unstaged: added, copied,
+modified, renamed; deleted and untracked files are not checked). Untracked
+files do not make the tree dirty. A dirty tree with no edited `.m` files
+stays on that working-tree set and does not fall back to the branch diff.
+When the working tree is clean, the `.m` files changed on this branch versus
+its base (`git merge-base` with `origin/HEAD`, else `origin/main`,
+`origin/master`, `main`, or `master`). The run prints which set it used.
+It never defaults to the whole tree.
 
 Explicit paths: only those paths. A folder means the `.m` files under it,
 not the rest of the repository. Paths are resolved from the working directory.
@@ -66,9 +69,18 @@ applies baselines, prints one line per remaining issue:
 then a summary line, and exits 1 if any non-baselined issue remains.
 A listed check whose function file is missing is skipped with a warning.
 
+`just verify` (`tools/verify.ps1`) exits 0 when no check failed and none is
+`not-run`, 2 when at least one check is `not-run` and none failed, and 1
+when a check that ran reported an issue. A missing MATLAB executable prints
+`not-run (needs MATLAB)` for each MATLAB check. With MATLAB installed, an
+empty file set prints `skipped (no files)` for style; that skip is not
+`not-run`.
+
 ## Non-MATLAB checks
 
-Justfile recipes (e.g. MISS_HIT `mh_style`) print the same line format.
+Checks in `tools/checks/<name>.ps1` print the same line format. Style runs
+MISS_HIT (`python -m miss_hit_core.mh_style`). The `fix` recipe runs
+`mh_style --fix` and does not print issue lines.
 
 ## Baselines
 
