@@ -2,6 +2,7 @@
 # non-MATLAB checks (tools/checks/<name>.ps1), baselines, logs, exit code.
 #   -Quiet   agent mode: only issue lines (through summarize.ps1), then summary
 #   -Update  ratchet baselines down (never adds entries)
+#   -PrintMatlabCall  selftest: print the MATLAB -batch command and exit 0
 # Exit 0 (PASS) only when every check ran and none failed.
 # Exit 2 (partial) when any check did not run and none failed.
 # Exit 1 (FAIL) when a check errors or reports an issue. A not-run check
@@ -13,7 +14,9 @@ param(
     [switch]$Quiet,
     [switch]$Update,
     [string]$Matlab = 'C:\Program Files\MATLAB\R2026b\bin\matlab.exe',
-    [int]$KeepReports = 10
+    [int]$KeepReports = 10,
+    [Parameter(DontShow)]
+    [switch]$PrintMatlabCall
 )
 $ErrorActionPreference = 'Stop'
 # git diff --quiet exits 1 when the tree is dirty; that is an answer, not a failure.
@@ -90,6 +93,12 @@ function Get-StyleBlocker {
     return "MISS_HIT: $text"
 }
 
+# One MATLAB cell literal. ',' is a row (1-by-N). ';' is a column (N-by-1).
+function Format-MatlabCell {
+    param($Items, [string]$Separator)
+    '{' + ((@($Items) | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join $Separator) + '}'
+}
+
 $toolRoot = Split-Path $PSScriptRoot -Parent
 $startDir = (Get-Location).Path
 $root = Find-ConfigRoot $startDir
@@ -118,6 +127,19 @@ else {
     else { throw "git diff --quiet failed ($($worktree.Exit)): $($worktree.Lines -join ' ')" }
 }
 Set-Location $root
+
+# files (:,1) is a column, so that cell is joined with ';'.
+# checkNames (1,:) is a row, so that cell stays comma-separated.
+$mode = if ($Update) { 'update' } else { 'check' }
+$verbose = if ($Quiet) { 'false' } else { 'true' }
+$fileExpr = if ($files.Count) { Format-MatlabCell -Items $files -Separator ';' } else { 'strings(0,1)' }
+$matlabDir = ((Join-Path $toolRoot 'matlab') -replace '\\', '/')
+$call = "addpath('$($matlabDir -replace "'", "''")'); verify.run($(Format-MatlabCell -Items $matlabNames -Separator ','), " +
+        "$fileExpr, 'Mode', '$mode', 'Verbose', $verbose);"
+if ($PrintMatlabCall) {
+    Write-Output $call
+    exit 0
+}
 
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss') + 'Z'
 $reportDir = Join-Path $root "reports/$stamp"
@@ -196,13 +218,6 @@ if (-not $matlabCmd) {
         $notRun.Add($name)
     }
 } else {
-    $quote = { param($items) '{' + (($items | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ',') + '}' }
-    $mode = if ($Update) { 'update' } else { 'check' }
-    $verbose = if ($Quiet) { 'false' } else { 'true' }
-    $fileExpr = if ($files.Count) { & $quote $files } else { 'strings(0,1)' }
-    $matlabDir = ((Join-Path $toolRoot 'matlab') -replace '\\', '/')
-    $call = "addpath('$($matlabDir -replace "'", "''")'); verify.run($(& $quote $matlabNames), " +
-            "$fileExpr, 'Mode', '$mode', 'Verbose', $verbose);"
     $matlabOut = & $matlabCmd -batch $call 2>&1 | ForEach-Object { "$_" }
     $matlabExit = $LASTEXITCODE
     $sawSummary = $false

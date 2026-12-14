@@ -111,6 +111,16 @@ $null = [Management.Automation.Language.Parser]::ParseInput($dry, [ref]$tokens, 
 Assert ($parseErrors.Count -eq 0) 'just verify dry-run parses as PowerShell'
 Assert ($dry.StartsWith('& ')) 'just verify invokes the script with &'
 
+# verify.run files (:,1) is a column. A comma join is a row and is rejected for two or more paths.
+Write-Output '== multiple paths: file cell is a column, check names stay a row'
+$printed = Invoke-Verify @('-PrintMatlabCall', '-Target', 'matlab sample')
+$cmd = ($printed.Out -join "`n").Trim()
+Write-Output $cmd
+Assert ($printed.Exit -eq 0) 'printing the MATLAB command exits 0'
+$checkCell = '{' + (($matlabChecks | ForEach-Object { "'$_'" }) -join ',') + '}'
+Assert ($cmd.Contains("verify.run($checkCell, {'matlab';'sample'},")) 'files are an N-by-1 cell and check names stay a row'
+Assert (-not $cmd.Contains("{'matlab','sample'}")) 'file cell is not a comma-separated row'
+
 if ($matlabHere) {
     Write-Output '== matlab/ and sample/ pass'
     $clean = Invoke-Verify @('-Target', 'matlab sample', '-Quiet')
