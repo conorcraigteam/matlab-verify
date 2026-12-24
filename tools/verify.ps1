@@ -104,12 +104,42 @@ $startDir = (Get-Location).Path
 $root = Find-ConfigRoot $startDir
 Import-Module (Join-Path $PSScriptRoot 'Baseline.psm1') -Force
 
-$Target = @($Target | ForEach-Object { $_ -split '\s+' } | Where-Object { $_ })
+# just verify passes every path as one string ('matlab sample', or two
+# absolute paths joined by a space). Split that form when the whole string
+# is not itself an existing path. Keep an existing path intact so a name
+# with spaces is not torn into fragments. A missing path stays whole so the
+# later existence check can name it.
+$expandedTarget = [System.Collections.Generic.List[string]]::new()
+foreach ($item in @($Target)) {
+    if (-not $item) { continue }
+    $asPath = Resolve-StartPath $startDir $item
+    if (Test-Path -LiteralPath $asPath) {
+        $expandedTarget.Add($item)
+        continue
+    }
+    $parts = @($item -split '\s+' | Where-Object { $_ })
+    $partExists = $false
+    foreach ($part in $parts) {
+        if (Test-Path -LiteralPath (Resolve-StartPath $startDir $part)) { $partExists = $true; break }
+    }
+    if ($parts.Count -gt 1 -and $partExists) {
+        foreach ($part in $parts) { $expandedTarget.Add($part) }
+    }
+    else {
+        $expandedTarget.Add($item)
+    }
+}
+$Target = @($expandedTarget)
 $matlabNames = @($MatlabChecks -split '\s+' | Where-Object { $_ })
 $externalNames = @($ExternalChecks -split '\s+' | Where-Object { $_ })
+$resolvedExplicit = @()
 if ($Target.Count) {
     $fileKind = 'explicit paths'
-    $files = @($Target | ForEach-Object { ConvertTo-RootRelative $root (Resolve-StartPath $startDir $_) })
+    # Keep the resolved absolute paths for the existence check. GetRelativePath
+    # returns an absolute path when the target is on another Windows drive or
+    # UNC root, and Join-Path would then look under $root.
+    $resolvedExplicit = @($Target | ForEach-Object { Resolve-StartPath $startDir $_ })
+    $files = @($resolvedExplicit | ForEach-Object { ConvertTo-RootRelative $root $_ })
 }
 else {
     $worktree = Invoke-Git -ArgumentList @('-C', $root, 'diff', '--quiet', 'HEAD')
@@ -127,6 +157,17 @@ else {
     else { throw "git diff --quiet failed ($($worktree.Exit)): $($worktree.Lines -join ' ')" }
 }
 Set-Location $root
+
+# Explicit paths must exist before any check runs. MATLAB's expandFiles
+# already errors on a missing path; without this the style check reports
+# the miss as an mh_style.py issue.
+if ($fileKind -eq 'explicit paths') {
+    for ($i = 0; $i -lt $resolvedExplicit.Count; $i++) {
+        if (-not (Test-Path -LiteralPath $resolvedExplicit[$i])) {
+            throw "Path '$($files[$i])' does not exist. Pass an existing .m file or folder."
+        }
+    }
+}
 
 # files (:,1) is a column, so that cell is joined with ';'.
 # checkNames (1,:) is a row, so that cell stays comma-separated.

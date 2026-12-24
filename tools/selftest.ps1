@@ -35,6 +35,35 @@ $needLines = @($probe.Out | Where-Object { $_ -match 'not-run \(needs MATLAB\)' 
 Assert ($needLines.Count -eq $matlabChecks.Count) 'one not-run line per MATLAB check'
 Assert ([bool]($probe.Out -match '(?m)^--\s+style\s+ran\b')) 'style ran without MATLAB'
 
+Write-Output '== no MATLAB: a missing explicit path is rejected'
+$missingPath = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'sample/src/doesNotExist.m')
+$missingText = $missingPath.Out -join "`n"
+Assert ($missingPath.Exit -eq 1) 'missing explicit path exits 1'
+Assert ($missingText -match "Path 'sample/src/doesNotExist\.m' does not exist") 'missing explicit path is named'
+Assert ($missingText -notmatch 'mh_style\.py') 'missing explicit path is not reported as mh_style.py'
+$printedMissing = Invoke-Verify @('-PrintMatlabCall', '-Target', 'sample/src/doesNotExist.m')
+Assert ($printedMissing.Exit -ne 0) 'printing the MATLAB command rejects a missing path'
+$absExisting = [IO.Path]::GetFullPath((Join-Path $root 'sample/src/movingAverage.m'))
+$printedAbs = Invoke-Verify @('-PrintMatlabCall', '-Target', $absExisting)
+Assert ($printedAbs.Exit -eq 0) 'existing absolute path is accepted'
+$absMatlab = [IO.Path]::GetFullPath((Join-Path $root 'matlab'))
+$printedAbsPair = Invoke-Verify @('-PrintMatlabCall', '-Target', "$absExisting $absMatlab")
+$printedAbsPairText = $printedAbsPair.Out -join "`n"
+Assert ($printedAbsPair.Exit -eq 0) 'two existing absolute paths are accepted'
+Assert ($printedAbsPairText -match "sample/src/movingAverage\.m") 'absolute path list keeps the file'
+Assert ($printedAbsPairText -match "'matlab'") 'absolute path list keeps the folder'
+$spacedDir = Join-Path ([IO.Path]::GetTempPath()) ('verify path ' + [guid]::NewGuid().ToString('n'))
+New-Item -ItemType Directory -Path $spacedDir | Out-Null
+try {
+    $spacedFile = Join-Path $spacedDir 'movingAverage.m'
+    Copy-Item -LiteralPath (Join-Path $root 'sample/src/movingAverage.m') -Destination $spacedFile
+    $printedSpaced = Invoke-Verify @('-PrintMatlabCall', '-Target', $spacedFile)
+    Assert ($printedSpaced.Exit -eq 0) 'existing path with spaces is accepted'
+}
+finally {
+    Remove-Item -LiteralPath $spacedDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Output '== no MATLAB: a style error still fails the run'
 $badStyle = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-Target', 'sample_bad/style/badlySpaced.m')
 Assert ($badStyle.Exit -eq 1) 'style error without MATLAB exits 1'
