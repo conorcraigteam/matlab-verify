@@ -118,8 +118,10 @@ finally { Remove-Item -LiteralPath $untracked -ErrorAction SilentlyContinue }
 $untText = $unt.Out -join "`n"
 $beforeSet = [regex]::Match($beforeUntText, '(?m)^verify: file set: .+$').Value
 $beforeFiles = [regex]::Match($beforeUntText, '(?m)^verify: files: .+$').Value
-Assert ($untText -match [regex]::Escape($beforeSet)) 'untracked .m files do not change the file set'
-Assert ($untText -match [regex]::Escape($beforeFiles)) 'untracked .m files do not change the file list'
+$afterSet = [regex]::Match($untText, '(?m)^verify: file set: .+$').Value
+$afterFiles = [regex]::Match($untText, '(?m)^verify: files: .+$').Value
+Assert ($beforeSet -and ($afterSet -ceq $beforeSet)) 'untracked .m files do not change the file set'
+Assert ($beforeFiles -and ($afterFiles -ceq $beforeFiles)) 'untracked .m files do not change the file list'
 Assert ($untText -notmatch 'untrackedProbe') 'untracked .m files are not checked'
 $groupDir = Join-Path $root 'reports/selftest-group'
 New-Item -ItemType Directory -Force $groupDir | Out-Null
