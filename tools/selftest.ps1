@@ -94,7 +94,7 @@ Assert ($folderText -notmatch 'sample/src/') 'folder target skips the rest of th
 $emptyCloneRoot = Join-Path ([IO.Path]::GetTempPath()) ('verify empty ' + [guid]::NewGuid().ToString('n'))
 $emptyClone = Join-Path $emptyCloneRoot 'repo'
 try {
-    $null = git clone --quiet --local $root $emptyClone
+    $null = git clone --quiet --no-hardlinks $root $emptyClone
     $cloneKeep = Join-Path $emptyClone 'baselines/.gitkeep'
     [IO.File]::WriteAllBytes($cloneKeep, [IO.File]::ReadAllBytes($cloneKeep) + [byte]10)
     Push-Location $emptyClone
@@ -285,7 +285,7 @@ if ($matlabHere) {
     $emptyMatlabRoot = Join-Path ([IO.Path]::GetTempPath()) ('verify empty matlab ' + [guid]::NewGuid().ToString('n'))
     $emptyMatlabClone = Join-Path $emptyMatlabRoot 'repo'
     try {
-        $null = git clone --quiet --local $root $emptyMatlabClone
+        $null = git clone --quiet --no-hardlinks $root $emptyMatlabClone
         $cloneKeepMatlab = Join-Path $emptyMatlabClone 'baselines/.gitkeep'
         [IO.File]::WriteAllBytes($cloneKeepMatlab, [IO.File]::ReadAllBytes($cloneKeepMatlab) + [byte]10)
         Push-Location $emptyMatlabClone
