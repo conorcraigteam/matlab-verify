@@ -108,12 +108,19 @@ Assert ($emptyText -match '(?m)^verify: file set: working tree \(staged and unst
 Assert ($emptyText -match '(?m)^verify: files: \(none\)$') 'dirty tree with no .m files does not use the branch diff'
 Assert ($emptyText -match '(?m)^--\s+style\s+not-run \(no files\)\s*$') 'empty file set without MATLAB is style not-run (no files)'
 $untracked = Join-Path $root 'sample/src/untrackedProbe.m'
+$beforeUnt = Invoke-Verify @('-Matlab', $missingMatlab, '-Quiet')
+$beforeUntText = $beforeUnt.Out -join "`n"
 try {
     Copy-Item -LiteralPath (Join-Path $root 'sample/src/movingAverage.m') -Destination $untracked
     $unt = Invoke-Verify @('-Matlab', $missingMatlab, '-Quiet')
 }
 finally { Remove-Item -LiteralPath $untracked -ErrorAction SilentlyContinue }
-Assert (-not (($unt.Out -join "`n") -match 'untrackedProbe')) 'untracked .m files are not checked'
+$untText = $unt.Out -join "`n"
+$beforeSet = [regex]::Match($beforeUntText, '(?m)^verify: file set: .+$').Value
+$beforeFiles = [regex]::Match($beforeUntText, '(?m)^verify: files: .+$').Value
+Assert ($untText -match [regex]::Escape($beforeSet)) 'untracked .m files do not change the file set'
+Assert ($untText -match [regex]::Escape($beforeFiles)) 'untracked .m files do not change the file list'
+Assert ($untText -notmatch 'untrackedProbe') 'untracked .m files are not checked'
 $groupDir = Join-Path $root 'reports/selftest-group'
 New-Item -ItemType Directory -Force $groupDir | Out-Null
 $groupFile = Join-Path $groupDir 'manyBad.m'
@@ -196,13 +203,14 @@ foreach ($name in $matlabChecks) {
 Assert (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'checks/style.ps1')) 'style lives in tools/checks/style.ps1'
 $fixDry = (& just --dry-run fix 2>&1 | Out-String)
 Assert ($fixDry -match 'mh_style --fix') 'fix recipe runs mh_style --fix'
-$fixCopyDir = Join-Path ([IO.Path]::GetTempPath()) ('verify fix ' + [guid]::NewGuid().ToString('n'))
-New-Item -ItemType Directory -Path $fixCopyDir | Out-Null
+$fixCopyDir = Join-Path $root 'reports/selftest-fix'
+New-Item -ItemType Directory -Force $fixCopyDir | Out-Null
 try {
     $fixCopy = Join-Path $fixCopyDir 'badlySpaced.m'
     Copy-Item -LiteralPath (Join-Path $root 'sample_bad/style/badlySpaced.m') -Destination $fixCopy
     $fixOut = (& python -m miss_hit_core.mh_style --fix $fixCopy 2>&1 | Out-String)
-    Assert ($fixOut -notmatch '\[style/') 'mh_style --fix does not print issue lines'
+    Assert ($fixOut -match '\[whitespace_assignment\]') 'mh_style --fix reports the raw MISS_HIT rule'
+    Assert ($fixOut -notmatch '(?m)^.+:\d+:\d+: (error|warning): \[') 'mh_style --fix does not print contract issue lines'
 }
 finally { Remove-Item -LiteralPath $fixCopyDir -Recurse -Force -ErrorAction SilentlyContinue }
 
@@ -227,11 +235,22 @@ if ($matlabHere) {
     $branchText = $branch.Out -join "`n"
     $branch.Out | Select-Object -Last 1
     Assert ($branchText -match '(?m)^verify: file set: branch vs base \(') 'clean tree uses branch vs base'
-    Assert ($branchText -notmatch '(?m)^verify: files: .*matlab/') 'clean tree does not default to matlab/'
-    Assert ($branchText -notmatch 'sample/src/') 'clean tree does not default to sample/src'
-    if ($branchText -match '(?m)^verify: files: \(none\)$') {
-        Assert ($branch.Exit -eq 0) 'clean branch that matches its base passes'
+    $baseRef = (& git -C $root symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null)
+    if (-not $baseRef) {
+        foreach ($candidate in @('origin/main', 'origin/master', 'main', 'master')) {
+            $null = & git -C $root rev-parse --verify --quiet $candidate
+            if ($LASTEXITCODE -eq 0) { $baseRef = $candidate; break }
+        }
     }
+    $mergeBase = (& git -C $root merge-base HEAD "$baseRef").Trim()
+    $expectedBranch = @(
+        & git -C $root diff --name-only --diff-filter=ACMR $mergeBase HEAD |
+            ForEach-Object { $_ -replace '\\', '/' } |
+            Where-Object { $_ -match '\.m$' -and (Test-Path -LiteralPath (Join-Path $root $_)) }
+    )
+    $shownBranch = if ($expectedBranch.Count) { $expectedBranch -join ' ' } else { '(none)' }
+    Assert ($branchText -match "(?m)^verify: files: $([regex]::Escape($shownBranch))$") 'clean tree lists the branch .m diff'
+    if (-not $expectedBranch.Count) { Assert ($branch.Exit -eq 0) 'clean branch that matches its base passes' }
 
     Write-Output '== config walk from a subdirectory, explicit path only'
     Push-Location (Join-Path $root 'sample/src')
