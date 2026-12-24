@@ -46,6 +46,12 @@ Assert ($printedMissing.Exit -ne 0) 'printing the MATLAB command rejects a missi
 $absExisting = [IO.Path]::GetFullPath((Join-Path $root 'sample/src/movingAverage.m'))
 $printedAbs = Invoke-Verify @('-PrintMatlabCall', '-Target', $absExisting)
 Assert ($printedAbs.Exit -eq 0) 'existing absolute path is accepted'
+$absMatlab = [IO.Path]::GetFullPath((Join-Path $root 'matlab'))
+$printedAbsPair = Invoke-Verify @('-PrintMatlabCall', '-Target', "$absExisting $absMatlab")
+$printedAbsPairText = $printedAbsPair.Out -join "`n"
+Assert ($printedAbsPair.Exit -eq 0) 'two existing absolute paths are accepted'
+Assert ($printedAbsPairText -match "sample/src/movingAverage\.m") 'absolute path list keeps the file'
+Assert ($printedAbsPairText -match "'matlab'") 'absolute path list keeps the folder'
 $spacedDir = Join-Path ([IO.Path]::GetTempPath()) ('verify path ' + [guid]::NewGuid().ToString('n'))
 New-Item -ItemType Directory -Path $spacedDir | Out-Null
 try {

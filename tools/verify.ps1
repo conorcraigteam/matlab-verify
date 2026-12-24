@@ -104,20 +104,29 @@ $startDir = (Get-Location).Path
 $root = Find-ConfigRoot $startDir
 Import-Module (Join-Path $PSScriptRoot 'Baseline.psm1') -Force
 
-# just verify passes every path as one string ('matlab sample'). Split that
-# form, but keep a single existing path or a rooted path intact so a name
-# with spaces is not torn into fragments.
+# just verify passes every path as one string ('matlab sample', or two
+# absolute paths joined by a space). Split that form when the whole string
+# is not itself an existing path. Keep an existing path intact so a name
+# with spaces is not torn into fragments. A missing path stays whole so the
+# later existence check can name it.
 $expandedTarget = [System.Collections.Generic.List[string]]::new()
 foreach ($item in @($Target)) {
     if (-not $item) { continue }
     $asPath = Resolve-StartPath $startDir $item
-    if ([IO.Path]::IsPathRooted($item) -or (Test-Path -LiteralPath $asPath)) {
+    if (Test-Path -LiteralPath $asPath) {
         $expandedTarget.Add($item)
+        continue
+    }
+    $parts = @($item -split '\s+' | Where-Object { $_ })
+    $partExists = $false
+    foreach ($part in $parts) {
+        if (Test-Path -LiteralPath (Resolve-StartPath $startDir $part)) { $partExists = $true; break }
+    }
+    if ($parts.Count -gt 1 -and $partExists) {
+        foreach ($part in $parts) { $expandedTarget.Add($part) }
     }
     else {
-        foreach ($part in @($item -split '\s+' | Where-Object { $_ })) {
-            $expandedTarget.Add($part)
-        }
+        $expandedTarget.Add($item)
     }
 }
 $Target = @($expandedTarget)
