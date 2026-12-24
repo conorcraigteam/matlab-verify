@@ -80,6 +80,63 @@ Assert ($crashHits.Count -eq 1) 'quiet mode prints a crashed external check once
 Assert ([bool]($crashed.Out -match '(?m)^--\s+nosuch\s+not-run\b')) 'crashed external check still prints not-run'
 Assert ($crashed.Exit -eq 1) 'crashed external check fails the run'
 
+Write-Output '== no MATLAB: quiet, folder, empty set, untracked, grouping'
+$quiet = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'sample/src/movingAverage.m', '-Quiet')
+$quietText = $quiet.Out -join "`n"
+Assert ($quietText -match '(?m)^verify: file set: explicit paths$') 'quiet prints the file set'
+Assert ($quietText -match '(?m)^verify: files: sample/src/movingAverage\.m$') 'quiet prints the file list'
+Assert ($quietText -match '(?m)^--\s+parse\s+not-run \(needs MATLAB\)\s*$') 'quiet prints not-run lines'
+Assert ($quietText -match '(?m)^verify: partial\b') 'quiet prints one summary line'
+$folder = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'sample_bad/style', '-Quiet')
+$folderText = $folder.Out -join "`n"
+Assert ($folderText -match 'sample_bad/style/badlySpaced\.m:.*\[style/whitespace_assignment\]') 'folder target checks .m files under it'
+Assert ($folderText -notmatch 'sample/src/') 'folder target skips the rest of the repository'
+$emptyCloneRoot = Join-Path ([IO.Path]::GetTempPath()) ('verify empty ' + [guid]::NewGuid().ToString('n'))
+$emptyClone = Join-Path $emptyCloneRoot 'repo'
+try {
+    $null = git clone --quiet --no-hardlinks $root $emptyClone
+    $cloneKeep = Join-Path $emptyClone 'baselines/.gitkeep'
+    [IO.File]::WriteAllBytes($cloneKeep, [IO.File]::ReadAllBytes($cloneKeep) + [byte]10)
+    Push-Location $emptyClone
+    try { $empty = Invoke-Verify @('-Matlab', $missingMatlab, '-Quiet') }
+    finally { Pop-Location }
+}
+finally { Remove-Item -LiteralPath $emptyCloneRoot -Recurse -Force -ErrorAction SilentlyContinue }
+$emptyText = $empty.Out -join "`n"
+Assert ($empty.Exit -eq 2) 'dirty tree with no edited .m files exits 2 without MATLAB'
+Assert ($emptyText -match '(?m)^verify: file set: working tree \(staged and unstaged\)$') 'dirty tree with no .m files stays on the working tree'
+Assert ($emptyText -match '(?m)^verify: files: \(none\)$') 'dirty tree with no .m files does not use the branch diff'
+Assert ($emptyText -match '(?m)^--\s+style\s+not-run \(no files\)\s*$') 'empty file set without MATLAB is style not-run (no files)'
+$untracked = Join-Path $root 'sample/src/untrackedProbe.m'
+$beforeUnt = Invoke-Verify @('-Matlab', $missingMatlab, '-Quiet')
+$beforeUntText = $beforeUnt.Out -join "`n"
+try {
+    Copy-Item -LiteralPath (Join-Path $root 'sample/src/movingAverage.m') -Destination $untracked
+    $unt = Invoke-Verify @('-Matlab', $missingMatlab, '-Quiet')
+}
+finally { Remove-Item -LiteralPath $untracked -ErrorAction SilentlyContinue }
+$untText = $unt.Out -join "`n"
+$beforeSet = [regex]::Match($beforeUntText, '(?m)^verify: file set: .+$').Value
+$beforeFiles = [regex]::Match($beforeUntText, '(?m)^verify: files: .+$').Value
+$afterSet = [regex]::Match($untText, '(?m)^verify: file set: .+$').Value
+$afterFiles = [regex]::Match($untText, '(?m)^verify: files: .+$').Value
+Assert ($beforeSet -and ($afterSet -ceq $beforeSet)) 'untracked .m files do not change the file set'
+Assert ($beforeFiles -and ($afterFiles -ceq $beforeFiles)) 'untracked .m files do not change the file list'
+Assert ($untText -notmatch 'untrackedProbe') 'untracked .m files are not checked'
+$groupDir = Join-Path $root 'reports/selftest-group'
+New-Item -ItemType Directory -Force $groupDir | Out-Null
+$groupFile = Join-Path $groupDir 'manyBad.m'
+$groupBody = @(
+    'function many = manyBad(values)', '%MANYBAD Many assignment spacing errors.', 'arguments',
+    '    values (:,1) double', 'end', 'arguments (Output)', '    many (1,1) double', 'end'
+) + (0..40 | ForEach-Object { "many=$_;" }) + @('end')
+try {
+    Set-Content -LiteralPath $groupFile -Value $groupBody
+    $grouped = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'reports/selftest-group/manyBad.m', '-Quiet')
+}
+finally { Remove-Item -LiteralPath $groupDir -Recurse -Force -ErrorAction SilentlyContinue }
+Assert ([bool]($grouped.Out -match '\(x41; also lines ')) 'more than 40 issue lines are grouped by file and check'
+
 if ($matlabHere) {
     Write-Output '== sample_bad: each check catches its case'
     $bad = Invoke-Verify @('-Target', 'sample_bad', '-Quiet')
@@ -99,6 +156,8 @@ if ($matlabHere) {
         'deps/product'            = 'sample_bad/deps/usesCoderProduct.m'
         'style/whitespace_assignment' = 'sample_bad/style/badlySpaced.m'
         'tests/failed'            = 'sample_bad/tests/FailingTest.m'
+        'types/noInputBlock'      = 'sample_bad/types/missingTypes.m'
+        'naming/variableName'     = 'sample_bad/naming/badNaming.m'
     }
     foreach ($tag in $expected.Keys) {
         $file = $expected[$tag]
@@ -139,6 +198,23 @@ $parseErrors = $null
 $null = [Management.Automation.Language.Parser]::ParseInput($dry, [ref]$tokens, [ref]$parseErrors)
 Assert ($parseErrors.Count -eq 0) 'just verify dry-run parses as PowerShell'
 Assert ($dry.StartsWith('& ')) 'just verify invokes the script with &'
+$checkDir = Join-Path $root 'matlab/+verify/+checks'
+foreach ($name in $matlabChecks) {
+    Assert (Test-Path -LiteralPath (Join-Path $checkDir "$name.m")) "$name lives in matlab/+verify/+checks/$name.m"
+}
+Assert (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'checks/style.ps1')) 'style lives in tools/checks/style.ps1'
+$fixDry = (& just --dry-run fix 2>&1 | Out-String)
+Assert ($fixDry -match 'mh_style --fix') 'fix recipe runs mh_style --fix'
+$fixCopyDir = Join-Path $root 'reports/selftest-fix'
+New-Item -ItemType Directory -Force $fixCopyDir | Out-Null
+try {
+    $fixCopy = Join-Path $fixCopyDir 'badlySpaced.m'
+    Copy-Item -LiteralPath (Join-Path $root 'sample_bad/style/badlySpaced.m') -Destination $fixCopy
+    $fixOut = (& python -m miss_hit_core.mh_style --fix $fixCopy 2>&1 | Out-String)
+    Assert ($fixOut -match '\[whitespace_assignment\]') 'mh_style --fix reports the raw MISS_HIT rule'
+    Assert ($fixOut -notmatch '(?m)^.+:\d+:\d+: (error|warning): \[') 'mh_style --fix does not print contract issue lines'
+}
+finally { Remove-Item -LiteralPath $fixCopyDir -Recurse -Force -ErrorAction SilentlyContinue }
 
 # verify.run files (:,1) is a column. A comma join is a row and is rejected for two or more paths.
 Write-Output '== multiple paths: file cell is a column, check names stay a row'
@@ -160,9 +236,23 @@ if ($matlabHere) {
     $branch = Invoke-Verify @('-Quiet')
     $branchText = $branch.Out -join "`n"
     $branch.Out | Select-Object -Last 1
-    Assert ($branch.Exit -eq 0) 'clean verify passes'
     Assert ($branchText -match '(?m)^verify: file set: branch vs base \(') 'clean tree uses branch vs base'
-    Assert ($branchText -match '(?m)^verify: files: \(none\)$') 'clean branch matches its base'
+    $baseRef = (& git -C $root symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null)
+    if (-not $baseRef) {
+        foreach ($candidate in @('origin/main', 'origin/master', 'main', 'master')) {
+            $null = & git -C $root rev-parse --verify --quiet $candidate
+            if ($LASTEXITCODE -eq 0) { $baseRef = $candidate; break }
+        }
+    }
+    $mergeBase = (& git -C $root merge-base HEAD "$baseRef").Trim()
+    $expectedBranch = @(
+        & git -C $root diff --name-only --diff-filter=ACMR $mergeBase HEAD |
+            ForEach-Object { $_ -replace '\\', '/' } |
+            Where-Object { $_ -match '\.m$' -and (Test-Path -LiteralPath (Join-Path $root $_)) }
+    )
+    $shownBranch = if ($expectedBranch.Count) { $expectedBranch -join ' ' } else { '(none)' }
+    Assert ($branchText -match "(?m)^verify: files: $([regex]::Escape($shownBranch))$") 'clean tree lists the branch .m diff'
+    if (-not $expectedBranch.Count) { Assert ($branch.Exit -eq 0) 'clean branch that matches its base passes' }
 
     Write-Output '== config walk from a subdirectory, explicit path only'
     Push-Location (Join-Path $root 'sample/src')
@@ -192,6 +282,24 @@ if ($matlabHere) {
     Assert ($scopeText -match '(?m)^verify: files: sample/src/resampleUniform\.m$') 'dirty run checks only that file'
     Assert ($scopeText -match 'SignalFunctionsTest/') 'dependent test runs'
     Assert ($scopeText -notmatch 'SensorLogTest') 'independent test does not run'
+
+    Write-Output '== empty file set with MATLAB skips style and still passes'
+    $emptyMatlabRoot = Join-Path ([IO.Path]::GetTempPath()) ('verify empty matlab ' + [guid]::NewGuid().ToString('n'))
+    $emptyMatlabClone = Join-Path $emptyMatlabRoot 'repo'
+    try {
+        $null = git clone --quiet --no-hardlinks $root $emptyMatlabClone
+        $cloneKeepMatlab = Join-Path $emptyMatlabClone 'baselines/.gitkeep'
+        [IO.File]::WriteAllBytes($cloneKeepMatlab, [IO.File]::ReadAllBytes($cloneKeepMatlab) + [byte]10)
+        Push-Location $emptyMatlabClone
+        try { $emptyMatlab = Invoke-Verify @() }
+        finally { Pop-Location }
+    }
+    finally { Remove-Item -LiteralPath $emptyMatlabRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    $emptyMatlabText = $emptyMatlab.Out -join "`n"
+    Assert ($emptyMatlab.Exit -eq 0) 'empty file set with MATLAB exits 0'
+    Assert ($emptyMatlabText -match '(?m)^verify: files: \(none\)$') 'empty MATLAB run has no files'
+    Assert ($emptyMatlabText -match '(?m)^--\s+style\s+skipped \(no files\)\s*$') 'empty file set with MATLAB skips style'
+    Assert ($emptyMatlabText -notmatch 'not-run') 'style skip with MATLAB is not not-run'
 } else {
     Write-Output '== matlab/ and sample/ pass'
     Write-Output 'not-run (needs MATLAB)'
@@ -200,6 +308,8 @@ if ($matlabHere) {
     Write-Output '== config walk from a subdirectory, explicit path only'
     Write-Output 'not-run (needs MATLAB)'
     Write-Output '== dirty file: that file and its dependent tests only'
+    Write-Output 'not-run (needs MATLAB)'
+    Write-Output '== empty file set with MATLAB skips style and still passes'
     Write-Output 'not-run (needs MATLAB)'
 }
 
