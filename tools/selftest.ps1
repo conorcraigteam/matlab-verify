@@ -43,6 +43,20 @@ Assert ($missingText -match "Path 'sample/src/doesNotExist\.m' does not exist") 
 Assert ($missingText -notmatch 'mh_style\.py') 'missing explicit path is not reported as mh_style.py'
 $printedMissing = Invoke-Verify @('-PrintMatlabCall', '-Target', 'sample/src/doesNotExist.m')
 Assert ($printedMissing.Exit -ne 0) 'printing the MATLAB command rejects a missing path'
+$absExisting = [IO.Path]::GetFullPath((Join-Path $root 'sample/src/movingAverage.m'))
+$printedAbs = Invoke-Verify @('-PrintMatlabCall', '-Target', $absExisting)
+Assert ($printedAbs.Exit -eq 0) 'existing absolute path is accepted'
+$spacedDir = Join-Path ([IO.Path]::GetTempPath()) ('verify path ' + [guid]::NewGuid().ToString('n'))
+New-Item -ItemType Directory -Path $spacedDir | Out-Null
+try {
+    $spacedFile = Join-Path $spacedDir 'movingAverage.m'
+    Copy-Item -LiteralPath (Join-Path $root 'sample/src/movingAverage.m') -Destination $spacedFile
+    $printedSpaced = Invoke-Verify @('-PrintMatlabCall', '-Target', $spacedFile)
+    Assert ($printedSpaced.Exit -eq 0) 'existing path with spaces is accepted'
+}
+finally {
+    Remove-Item -LiteralPath $spacedDir -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Output '== no MATLAB: a style error still fails the run'
 $badStyle = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-Target', 'sample_bad/style/badlySpaced.m')

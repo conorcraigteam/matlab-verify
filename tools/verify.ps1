@@ -104,7 +104,23 @@ $startDir = (Get-Location).Path
 $root = Find-ConfigRoot $startDir
 Import-Module (Join-Path $PSScriptRoot 'Baseline.psm1') -Force
 
-$Target = @($Target | ForEach-Object { $_ -split '\s+' } | Where-Object { $_ })
+# just verify passes every path as one string ('matlab sample'). Split that
+# form, but keep a single existing path or a rooted path intact so a name
+# with spaces is not torn into fragments.
+$expandedTarget = [System.Collections.Generic.List[string]]::new()
+foreach ($item in @($Target)) {
+    if (-not $item) { continue }
+    $asPath = Resolve-StartPath $startDir $item
+    if ([IO.Path]::IsPathRooted($item) -or (Test-Path -LiteralPath $asPath)) {
+        $expandedTarget.Add($item)
+    }
+    else {
+        foreach ($part in @($item -split '\s+' | Where-Object { $_ })) {
+            $expandedTarget.Add($part)
+        }
+    }
+}
+$Target = @($expandedTarget)
 $matlabNames = @($MatlabChecks -split '\s+' | Where-Object { $_ })
 $externalNames = @($ExternalChecks -split '\s+' | Where-Object { $_ })
 $resolvedExplicit = @()
