@@ -107,9 +107,14 @@ Import-Module (Join-Path $PSScriptRoot 'Baseline.psm1') -Force
 $Target = @($Target | ForEach-Object { $_ -split '\s+' } | Where-Object { $_ })
 $matlabNames = @($MatlabChecks -split '\s+' | Where-Object { $_ })
 $externalNames = @($ExternalChecks -split '\s+' | Where-Object { $_ })
+$resolvedExplicit = @()
 if ($Target.Count) {
     $fileKind = 'explicit paths'
-    $files = @($Target | ForEach-Object { ConvertTo-RootRelative $root (Resolve-StartPath $startDir $_) })
+    # Keep the resolved absolute paths for the existence check. GetRelativePath
+    # returns an absolute path when the target is on another Windows drive or
+    # UNC root, and Join-Path would then look under $root.
+    $resolvedExplicit = @($Target | ForEach-Object { Resolve-StartPath $startDir $_ })
+    $files = @($resolvedExplicit | ForEach-Object { ConvertTo-RootRelative $root $_ })
 }
 else {
     $worktree = Invoke-Git -ArgumentList @('-C', $root, 'diff', '--quiet', 'HEAD')
@@ -132,10 +137,9 @@ Set-Location $root
 # already errors on a missing path; without this the style check reports
 # the miss as an mh_style.py issue.
 if ($fileKind -eq 'explicit paths') {
-    foreach ($rel in $files) {
-        $candidate = Join-Path $root ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
-        if (-not (Test-Path -LiteralPath $candidate)) {
-            throw "Path '$rel' does not exist. Pass an existing .m file or folder."
+    for ($i = 0; $i -lt $resolvedExplicit.Count; $i++) {
+        if (-not (Test-Path -LiteralPath $resolvedExplicit[$i])) {
+            throw "Path '$($files[$i])' does not exist. Pass an existing .m file or folder."
         }
     }
 }

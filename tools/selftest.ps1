@@ -43,6 +43,9 @@ Assert ($missingText -match "Path 'sample/src/doesNotExist\.m' does not exist") 
 Assert ($missingText -notmatch 'mh_style\.py') 'missing explicit path is not reported as mh_style.py'
 $printedMissing = Invoke-Verify @('-PrintMatlabCall', '-Target', 'sample/src/doesNotExist.m')
 Assert ($printedMissing.Exit -ne 0) 'printing the MATLAB command rejects a missing path'
+$absExisting = [IO.Path]::GetFullPath((Join-Path $root 'sample/src/movingAverage.m'))
+$printedAbs = Invoke-Verify @('-PrintMatlabCall', '-Target', $absExisting)
+Assert ($printedAbs.Exit -eq 0) 'existing absolute path is accepted'
 
 Write-Output '== no MATLAB: a style error still fails the run'
 $badStyle = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-Target', 'sample_bad/style/badlySpaced.m')
