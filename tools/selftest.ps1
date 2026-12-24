@@ -35,6 +35,15 @@ $needLines = @($probe.Out | Where-Object { $_ -match 'not-run \(needs MATLAB\)' 
 Assert ($needLines.Count -eq $matlabChecks.Count) 'one not-run line per MATLAB check'
 Assert ([bool]($probe.Out -match '(?m)^--\s+style\s+ran\b')) 'style ran without MATLAB'
 
+Write-Output '== no MATLAB: a missing explicit path is rejected'
+$missingPath = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'sample/src/doesNotExist.m')
+$missingText = $missingPath.Out -join "`n"
+Assert ($missingPath.Exit -eq 1) 'missing explicit path exits 1'
+Assert ($missingText -match "Path 'sample/src/doesNotExist\.m' does not exist") 'missing explicit path is named'
+Assert ($missingText -notmatch 'mh_style\.py') 'missing explicit path is not reported as mh_style.py'
+$printedMissing = Invoke-Verify @('-PrintMatlabCall', '-Target', 'sample/src/doesNotExist.m')
+Assert ($printedMissing.Exit -ne 0) 'printing the MATLAB command rejects a missing path'
+
 Write-Output '== no MATLAB: a style error still fails the run'
 $badStyle = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-Target', 'sample_bad/style/badlySpaced.m')
 Assert ($badStyle.Exit -eq 1) 'style error without MATLAB exits 1'

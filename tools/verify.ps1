@@ -128,6 +128,18 @@ else {
 }
 Set-Location $root
 
+# Explicit paths must exist before any check runs. MATLAB's expandFiles
+# already errors on a missing path; without this the style check reports
+# the miss as an mh_style.py issue.
+if ($fileKind -eq 'explicit paths') {
+    foreach ($rel in $files) {
+        $candidate = Join-Path $root ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
+        if (-not (Test-Path -LiteralPath $candidate)) {
+            throw "Path '$rel' does not exist. Pass an existing .m file or folder."
+        }
+    }
+}
+
 # files (:,1) is a column, so that cell is joined with ';'.
 # checkNames (1,:) is a row, so that cell stays comma-separated.
 $mode = if ($Update) { 'update' } else { 'check' }
