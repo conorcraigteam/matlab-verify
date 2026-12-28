@@ -158,13 +158,30 @@ else {
 }
 Set-Location $root
 
-# Explicit paths must exist before any check runs. MATLAB's expandFiles
-# already errors on a missing path; without this the style check reports
-# the miss as an mh_style.py issue.
+# Explicit paths must exist and name MATLAB source before any check runs.
+# MATLAB's expandFiles already errors on a missing path; without the
+# existence check the style check reports the miss as an mh_style.py issue.
+# A present non-.m file, or a folder with no .m files, makes MISS_HIT
+# analyse 0 files and style report a clean run.
 if ($fileKind -eq 'explicit paths') {
     for ($i = 0; $i -lt $resolvedExplicit.Count; $i++) {
-        if (-not (Test-Path -LiteralPath $resolvedExplicit[$i])) {
-            throw "Path '$($files[$i])' does not exist. Pass an existing .m file or folder."
+        $abs = $resolvedExplicit[$i]
+        $shown = $files[$i]
+        if (-not (Test-Path -LiteralPath $abs)) {
+            throw "Path '$shown' does not exist. Pass an existing .m file or folder."
+        }
+        $isMatlabFile = (Test-Path -LiteralPath $abs -PathType Leaf) -and
+            $abs.EndsWith('.m', [StringComparison]::OrdinalIgnoreCase)
+        $isMatlabFolder = $false
+        if (Test-Path -LiteralPath $abs -PathType Container) {
+            $isMatlabFolder = [bool](
+                Get-ChildItem -LiteralPath $abs -Recurse -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension.Equals('.m', [StringComparison]::OrdinalIgnoreCase) } |
+                    Select-Object -First 1
+            )
+        }
+        if (-not ($isMatlabFile -or $isMatlabFolder)) {
+            throw "Path '$shown' is not a .m file or a folder that contains .m files."
         }
     }
 }
