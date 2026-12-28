@@ -64,6 +64,22 @@ finally {
     Remove-Item -LiteralPath $spacedDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Write-Output '== no MATLAB: an explicit non-.m path is rejected'
+$nonMatlabFile = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'README.md')
+$nonMatlabFileText = $nonMatlabFile.Out -join "`n"
+Assert ($nonMatlabFile.Exit -eq 1) 'explicit non-.m file exits 1'
+Assert ($nonMatlabFileText -match "Path 'README\.md' is not a \.m file or a folder that contains \.m files") 'explicit non-.m file is named'
+Assert ($nonMatlabFileText -notmatch '(?m)^--\s+style\s+ran\b') 'explicit non-.m file does not run style'
+$emptyMatlabFolder = Invoke-Verify @('-Matlab', $missingMatlab, '-Target', 'tools')
+$emptyMatlabFolderText = $emptyMatlabFolder.Out -join "`n"
+Assert ($emptyMatlabFolder.Exit -eq 1) 'folder with no .m files exits 1'
+Assert ($emptyMatlabFolderText -match "Path 'tools' is not a \.m file or a folder that contains \.m files") 'folder with no .m files is named'
+Assert ($emptyMatlabFolderText -notmatch '(?m)^--\s+style\s+ran\b') 'folder with no .m files does not run style'
+$printedNonM = Invoke-Verify @('-PrintMatlabCall', '-Target', 'README.md')
+Assert ($printedNonM.Exit -ne 0) 'printing the MATLAB command rejects a non-.m path'
+$printedMatlabFolder = Invoke-Verify @('-PrintMatlabCall', '-Target', 'sample/src')
+Assert ($printedMatlabFolder.Exit -eq 0) 'folder that contains .m files is accepted'
+
 Write-Output '== no MATLAB: a style error still fails the run'
 $badStyle = Invoke-Verify @('-Matlab', $missingMatlab, '-MatlabChecks', 'parse', '-Target', 'sample_bad/style/badlySpaced.m')
 Assert ($badStyle.Exit -eq 1) 'style error without MATLAB exits 1'
